@@ -5,7 +5,7 @@
  */
 import { VERSION } from "./config.js";
 import { ApiError, call, NeedsPairing, type Device } from "./device.js";
-import type { Job } from "./jobs.js";
+import type { Job, JobAnswer } from "./jobs.js";
 import { log } from "./log.js";
 import { lights, setLight, state } from "./status.js";
 
@@ -13,8 +13,44 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export interface LinkDeps {
   device: Device;
-  run: (job: Job) => Promise<{ ok: boolean; text?: string; error?: string; meta: Record<string, unknown> }>;
+  run: (job: Job, progress: (text: string) => void) => Promise<JobAnswer>;
   stopped: () => boolean;
+  /** Post function (tests swap it). */
+  post?: typeof call;
+  /** Heartbeat interval while busy (tests shorten it). */
+  beatMs?: number;
+}
+
+/**
+ * Sends "what the brain has said so far" to jarvis-core at most every `everyMs`, newest text wins, one request
+ * in flight at a time. flush() sends the last text (before the result goes). An older jarvis-core without the
+ * progress route answers 404: then it stops trying for this job.
+ */
+export function progressSender(send: (text: string) => Promise<unknown>, everyMs = 600) {
+  let pending: string | null = null;
+  let sent = "";
+  let last = 0;
+  let inflight: Promise<unknown> | null = null;
+  let timer: NodeJS.Timeout | null = null;
+  let off = false;
+  const go = async () => {
+    timer = null;
+    if (off || inflight || pending === null || pending === sent) return;
+    const t = pending;
+    last = Date.now();
+    inflight = send(t).then(() => { sent = t; }, (e: any) => { if (e instanceof ApiError && e.status === 404) off = true; }).finally(() => { inflight = null; });
+    await inflight;
+    if (pending !== sent && !off) schedule();
+  };
+  const schedule = () => { if (!timer) timer = setTimeout(go, Math.max(0, everyMs - (Date.now() - last))); };
+  return {
+    push(text: string) { if (off) return; pending = text; schedule(); },
+    async flush() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (inflight) await inflight.catch(() => {});
+      await go();
+    },
+  };
 }
 
 export async function linkLoop(d: LinkDeps) {
@@ -46,27 +82,28 @@ export async function linkLoop(d: LinkDeps) {
   }
 }
 
-async function handle(d: LinkDeps, job: Job) {
+export async function handle(d: LinkDeps, job: Job) {
   setLight("brain", "busy", `answering a ${job.kind} message`);
-  let done = false;
-  const beat = (async () => {
-    while (!done) {
-      await sleep(20_000);
-      if (done) break;
-      await call(d.device, "POST", "/pc/api/jobs/next", { version: VERSION, lights, claim: false }, { timeoutMs: 15_000 }).catch(() => {});
-    }
-  })();
+  const post = d.post ?? call;
+  // Heartbeat while busy (so jarvis-core still sees the PC online). A plain interval: it must never hold up
+  // the answer. (Session 12 found the old loop's 20 s sleep was awaited before posting every result, which
+  // was the ~20 s Adam saw on every answer.)
+  const beat = setInterval(() => {
+    post(d.device, "POST", "/pc/api/jobs/next", { version: VERSION, lights, claim: false }, { timeoutMs: 15_000 }).catch(() => {});
+  }, d.beatMs ?? 20_000);
   const t0 = Date.now();
-  let res: Awaited<ReturnType<LinkDeps["run"]>>;
-  try { res = await d.run(job); }
+  const prog = progressSender((text) => post(d.device, "POST", `/pc/api/jobs/${job.id}/progress`, { text }, { timeoutMs: 10_000 }));
+  let res: JobAnswer;
+  try { res = await d.run(job, (t) => prog.push(t)); }
   catch (e: any) { res = { ok: false, error: `The PC app crashed on that one: ${e?.message ?? e}`, meta: {} }; log("error", "job crashed", e); }
-  done = true;
-  await beat.catch(() => {});
+  clearInterval(beat);
+  // The last words go up before the result, so the app's partial has the whole thing (one quick request).
+  if (res.ok) await prog.flush().catch(() => {});
   state.jobsDone++;
   state.lastJob = { at: new Date().toISOString(), kind: job.kind, ok: res.ok, seconds: Math.round((Date.now() - t0) / 1000), model: res.meta?.model as string | undefined };
   // Post the answer; retry a few times so a blip doesn't lose it.
   for (let i = 0; i < 4; i++) {
-    try { await call(d.device, "POST", `/pc/api/jobs/${job.id}/result`, res, { timeoutMs: 20_000 }); break; }
+    try { await post(d.device, "POST", `/pc/api/jobs/${job.id}/result`, res, { timeoutMs: 20_000 }); break; }
     catch (e: any) {
       if (e instanceof ApiError && e.status === 400) { log("warn", `result for ${job.id} refused`, e.message); break; }
       await sleep(2000 * (i + 1));

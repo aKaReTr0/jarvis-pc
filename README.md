@@ -27,8 +27,12 @@ Update later: `git pull`, `npm.cmd install`, `npm.cmd run build`, then restart i
 ## Optional `config.json`
 
 ```json
-{ "model": "haiku", "bigModel": "sonnet", "maxTurns": 16 }
+{ "model": "haiku", "bigModel": "sonnet", "maxTurns": 16, "warm": true, "spare": true }
 ```
+
+- `warm`: each Talk conversation keeps one Claude Code process open, so follow-ups skip start-up (0.2.0). `false` = a fresh process per message, like 0.1.0.
+- `spare`: one extra process waits ready (only while the brain switch is on and the tray isn't paused), so the first message of a new chat or voice call is quick too. Idle processes use no Claude credit.
+- Every answer is logged with its timings: `answered in 6s (warm, start - ms, first words 2100 ms, 1 tool calls, 2 turns)`.
 
 ## Development
 

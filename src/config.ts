@@ -1,7 +1,7 @@
 /**
  * Paths and settings. Everything Jarvis keeps on the PC lives in %LOCALAPPDATA%\Jarvis:
  *   device.json     this PC's device id + its private key, encrypted with Windows DPAPI (secure.ts)
- *   config.json     optional overrides (server, models, name)
+ *   config.json     optional overrides (server, model, bigModel, maxTurns, warm, spare)
  *   sessions.json   Talk conversation -> Claude session id (so follow-ups remember the chat)
  *   logs\           jarvis-pc-YYYY-MM-DD.log, 14 days kept
  *   brain\          the brain's working folder (empty; it gets no file tools)
@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 export const DEFAULT_SERVER = "https://jarvis-core.adam-etherington19.workers.dev";
 /** Fixed localhost port: the tray talks to it, the brain's tools go through it, and a second copy can't bind it. */
 export const CONTROL_PORT = 47821;
@@ -32,6 +32,10 @@ export interface Config {
   /** For money, machining maths and "think about it". */
   bigModel: string;
   maxTurns: number;
+  /** Keep Talk conversations in a warm Claude process (session 12, speed). */
+  warm: boolean;
+  /** Keep one spare warm process ready for the next new conversation. */
+  spare: boolean;
 }
 
 export function loadConfig(): Config {
@@ -45,5 +49,7 @@ export function loadConfig(): Config {
     model: String(file.model ?? "haiku"),
     bigModel: String(file.bigModel ?? "sonnet"),
     maxTurns: Number(file.maxTurns ?? 16),
+    warm: file.warm !== false,
+    spare: file.spare !== false,
   };
 }
