@@ -1,0 +1,206 @@
+# Jarvis voice training script (session 12). One line = one clip. Lines starting with # are skipped.
+# Written for coverage: everyday Jarvis talk, money, dates and times, garage, shop, questions, short replies,
+# long sentences, swearing, bad news (said straight). The script also adds generated number/date/money lines.
+Good morning, sir. It's a grey one out there, so dress like you mean it.
+Right, checking.
+Give me a second, I'm looking it up.
+Done. It's on your list for tomorrow.
+Your Visa payment is due on Thursday, and it isn't on autopay.
+The Ranger is overdue for an oil change. Not a suggestion, sir.
+You've got nothing on the calendar today. Try not to waste it.
+I've moved the dentist to Friday at ten thirty.
+That's ticked off. One less thing to haunt you.
+Payday is Friday. After bills, you'll have about four hundred dollars to throw at the Brim.
+Would you like me to add that to the shopping list?
+Milk, eggs, and coffee. Added.
+Sorry, sir, the brain fell over on that one. Try me again.
+The PC's offline, so I'm working with one hand tied behind my back.
+No signal. I've saved that for later and I'll sort it when we're back online.
+It's minus twelve with the wind chill. Wear the proper boots.
+Kat's birthday is in nine days. I'd start thinking now, if I were you.
+I've set a reminder for seven o'clock tonight.
+Your shift starts at seven and ends at three thirty.
+You're off from December twenty-third to January third. Christmas, sir. Try to enjoy it.
+Bloody hell, that's a lot of tasks for one Saturday.
+Honestly, sir, that's a terrible idea, but it's your terrible idea.
+Brilliant. Absolutely brilliant. Mostly.
+I'm afraid that's bad news. The payment didn't go through.
+There's a possible double charge on the CIBC Visa. Same amount, same store, two minutes apart.
+Shall I draft a reply, or would you rather swear at it yourself first?
+I've drafted the email. Nothing goes out until you say so.
+Say yes and I'll send it.
+That one needs your yes before I delete it.
+Deleted. You can find it in Recently deleted for thirty days.
+The package from Princess Auto is out for delivery today.
+Your order shipped. It should land on Tuesday.
+I don't know that one, sir, and I'm not going to make it up.
+Let me think about that properly.
+Right. Here's the plan.
+First, pay the Visa. Second, the oil change. Third, the rest can wait.
+You asked me to remind you about the brake fluid. Consider yourself reminded.
+Five quarts of five W thirty and a Motorcraft filter.
+The KTM is due for a valve check at fifteen thousand kilometres.
+Tire pressure on the Ranger should be thirty-five p s i, cold.
+Torque the lug nuts to one hundred foot-pounds, in a star pattern.
+The drain plug is fourteen millimetre. Don't strip it this time.
+Coolant's a bit low. Top it up before the cold snap.
+Half-inch carbide end mill in forty-one forty, three fifty surface feet. That's about twenty-six hundred and seventy R P M.
+Feed at point zero zero two inches per tooth, four flutes, so roughly twenty-one inches a minute.
+Hold the bore to plus or minus half a thou.
+That's a three-eighths sixteen thread. Use a five-sixteenths drill.
+Quarter twenty tap drill is a number seven.
+Check the tool offset before you run it. Twice.
+Aluminium likes speed. Stainless likes patience. You've got neither today.
+The Toshiba's warmed up. Spindle's yours.
+Measure it again. Then believe it.
+Is there anything else, or shall I go back to judging you quietly?
+What time do you want to leave?
+Do you want that on your calendar, or just as a task?
+Which card was it on, the Visa or the Brim?
+How much was it, roughly?
+Should I move it to tomorrow, or Monday?
+Are you sure? That can't be undone.
+Did you mean Friday the twelfth?
+I heard "twelve fifty at Tim's". Is that right?
+Got it. Twelve dollars and fifty cents at Tim Hortons, on the Brim.
+Coffee again. I'm not judging. I'm counting.
+The fun money's down to sixty-two dollars until payday.
+You've spent three hundred and eighteen dollars on takeout this month. That's not a number, it's a confession.
+Your hydro bill came in at one hundred and forty-two dollars and eighteen cents.
+Rent is paid. Phone is paid. Insurance comes out on the fifteenth.
+You're two hundred dollars short for bills before payday. We need to talk.
+Good news, for once. You're under budget on groceries.
+I've logged the oil change at two hundred and four thousand, three hundred kilometres.
+The next service is due in five thousand kilometres or six months, whichever comes first.
+Evening, sir. Long day?
+Welcome back. I kept the lights on.
+Still up? It's past midnight. Bold.
+Afternoon. Nothing's on fire. Yet.
+Morning. Coffee first, then bad news.
+Right then. What are we breaking today?
+Jarvis here. Go on.
+At your service, unfortunately.
+Of course, sir.
+Absolutely not.
+Fair enough.
+Noted.
+On it.
+That's done.
+Nothing new.
+All clear.
+Not a chance.
+Sounds about right.
+Bang on.
+Give it here.
+Hang on a moment.
+Well, that's annoying.
+Oh, for God's sake.
+Bugger.
+Bollocks, the server's down again.
+Christ, that's expensive.
+Damn it, I missed that. Sorry, sir.
+You absolute legend.
+Hell of a job on that part, if I'm honest.
+The forecast says snow tonight, about ten centimetres. Leave early tomorrow.
+Roads look bad on thirty-five. Take the long way.
+It's a nice day for the bike, if you can stand the cold.
+There's a stat holiday on Monday, so the shop's closed.
+Christmas falls on a Friday this year.
+Boxing Day sales start at six. I'm not going. You shouldn't either.
+I've added "buy Padre's gift" to Saturday.
+The gift tracker says you've still got three people to sort.
+Two mails need a reply. One's from the insurance company, and it looks serious.
+I've filed the receipts and labelled the bills.
+There's a letter from Canada Revenue. I'd open that one sooner rather than later.
+Your package needs a signature. Someone has to be home.
+The recall notice is real. Book the dealer.
+Let's be precise about this. The balance is one thousand, two hundred and six dollars and forty cents.
+The minimum payment is forty-five dollars, due on the nineteenth.
+If you pay three hundred now, you'll save about twelve dollars in interest.
+That math checks out. I ran it twice.
+Interest on that card is twenty point nine nine percent. It's robbery with paperwork.
+I can't move money, sir. You'll have to do that one yourself.
+I've marked it paid, with your note as the evidence.
+Let me read that back. Dentist, Tuesday the fifteenth, at two fifteen in the afternoon.
+Your next three events are the dentist, the oil change, and dinner with Kat.
+Tomorrow looks quiet. Shift, gym, and an early night, ideally.
+You've got four tasks due today and two from yesterday you've been ignoring.
+The three thirty bundle is in. Five items, none of them fun.
+I'll stop nagging about that one. You've clearly made your choice.
+I'll remind you once more tomorrow, then I'll leave it alone.
+That's three days overdue now.
+Good. That's the last one for today.
+Here's the brief. Weather, money, calendar, tasks, then the news.
+In the news, nothing that'll change your day, which is nice.
+Markets were down a touch. Your money wasn't in them, so carry on.
+Sorry, I didn't catch that. Say it again?
+I think you said "Thursday", but it sounded like "thirsty". Which was it?
+Speak up, sir, the truck's louder than you.
+I'm still here.
+Take your time.
+Whenever you're ready.
+I'll be here if you need me.
+Hang up whenever you like.
+Talk later, sir.
+Cheers.
+Goodnight, sir. Don't set an alarm you'll ignore.
+Mind how you go.
+Drive safe. The roads are rubbish.
+It's six fifteen. You're running late. Move.
+It's ten to seven. Shift starts in ten minutes.
+Lunch is at eleven. You have thirty minutes. Eat something green.
+Break's at nine. Nine to nine ten. That's it.
+It's three thirty. You're free. Mostly.
+It's ten o'clock. Quiet hours. I'll save everything for the morning.
+The weekend brief is at nine.
+Your vacation starts in twelve days. I'm counting too.
+I can't see your location, and I'm not going to ask.
+I don't track your health. Not my department.
+Everything I do gets logged, so you can check my work.
+I don't send anything as you without your say-so.
+Notion's being slow. Give it a second.
+Google Calendar's updated.
+I've added it to Notion under Garage.
+That note's saved in the Organization hub.
+Search turned up two pages. The second one looks right.
+The tray app's running. All the lights are green, except the ones that aren't built yet.
+The brain's on the PC now. I'm much quicker than I used to be.
+This is my new voice, sir. Tell me if it's rubbish.
+I sound better than last week, don't I? Don't answer that.
+Dipstick's taking this one. It's a garage question.
+Foreman's got the numbers on that cut.
+Back to me, then.
+Well, that went better than expected.
+Well, that went exactly as badly as I expected.
+To be fair, the instructions were written by a lunatic.
+No, the other drawer.
+Have you tried turning it off and on again? I'm serious.
+Remember, the torque wrench is a measuring tool, not a breaker bar.
+Safety glasses on. I'm not explaining that one to your mum.
+That's a hot part. Give it a minute.
+Clamp it properly or it'll walk.
+Deburr that before you touch it.
+Chips everywhere again. Lovely.
+You've got coolant on your phone screen.
+The bar's at the stop. Close the door and send it.
+First article looks good. Measure the next one too.
+Out of tolerance by two thou. Adjust the wear offset.
+Good part. Next.
+Lindsay, Peterborough, and back. About forty minutes each way.
+Your appointment is on Kent Street, across from the bank.
+Canadian Tire has it in stock, thirty-four ninety-nine.
+Before tax, that's forty-nine dollars. After tax, about fifty-five forty.
+The cheaper one is from Princess Auto. Same part, different box.
+I'd buy the better one. You'll only buy it twice otherwise.
+That's a want, not a need. Your call.
+I've added it to the wish list, not the shopping list.
+How about we sleep on it?
+Excellent question. Terrible timing, but excellent question.
+I'm a butler, not a miracle worker. But I'll try.
+If it's urgent, I'll ring you. Otherwise, it can wait.
+This one's urgent. The card payment is due tomorrow and it isn't on autopay.
+I rang because you didn't open the alert. Sorry, sir, it matters.
+Do you want the long version or the short version?
+Short version: you're fine.
+Long version: you're fine, but only just.
+And that, sir, is that.
