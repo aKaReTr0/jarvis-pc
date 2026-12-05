@@ -182,15 +182,15 @@ test("Collector: text so far across turns, tags stripped, timings", () => {
   c.feed(start()); c.feed(delta("[Dip"));
   assert.equal(seen.length, 0, "a half-written tag is never sent");
   c.feed(delta("stick] Right, "));
-  assert.deepEqual(seen, ["Right,"]);
+  assert.deepEqual(seen, ["[dipstick] Right,"], "the hat goes in front so the app picks the voice early");
   c.feed(delta("checking."));
   c.feed({ type: "assistant", message: { content: [{ type: "text", text: "[Dipstick] Right, checking." }, { type: "tool_use", name: "mcp__jarvis__garage_whats_due" }] } });
   c.feed(start()); c.feed(delta("Oil's due "));
   c.feed(delta("in 400 miles."));
   c.feed({ type: "assistant", message: { content: [{ type: "text", text: "Oil's due in 400 miles." }] } });
   assert.equal(c.text, "Right, checking. Oil's due in 400 miles.");
-  assert.equal(seen[seen.length - 1], "Right, checking. Oil's due in 400 miles.");
-  assert.ok(seen.includes("Right, checking."));
+  assert.equal(seen[seen.length - 1], "[dipstick] Right, checking. Oil's due in 400 miles.");
+  assert.ok(seen.includes("[dipstick] Right, checking."));
   assert.equal(c.tools, 1);
   assert.equal(typeof c.initMs, "number");
   assert.equal(typeof c.firstTextMs, "number");
@@ -214,7 +214,8 @@ test("runBrain: persona from the tag, spoken text and timings", async () => {
   assert.equal(r.spoken, "Checking. 1,146 rpm, sir.");
   assert.equal(r.timings?.warm, false);
   assert.equal(r.timings?.tools, 1);
-  assert.equal(progress[progress.length - 1], "Checking. 1,146 rpm, sir.");
+  assert.equal(progress[progress.length - 1], "[foreman] Checking. 1,146 rpm, sir.");
+  assert.ok(progress.includes("Checking."), "before the tag shows up, plain text");
 });
 
 /** A fake streaming-input Claude: answers each pushed user message with its script entry. */

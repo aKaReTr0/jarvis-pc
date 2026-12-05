@@ -129,11 +129,20 @@ export class Collector {
     }
   }
 
+  /** What goes to the app: the text so far, with the hat in front once one is known ("[dipstick] Oil's due…"),
+   * so the app can pick the voice before the answer is finished. */
+  get progress() {
+    const t = this.text;
+    const hat = tagOf(this.raw);
+    return t && hat ? `[${hat}] ${t}` : t;
+  }
+
   private changed() {
     const t = this.text;
     if (!t) return;
     if (this.firstTextMs === undefined) this.firstTextMs = Date.now() - this.t0;
-    if (t !== this.lastSent) { this.lastSent = t; try { this.onText?.(t); } catch { /* never break the run */ } }
+    const p = this.progress;
+    if (p !== this.lastSent) { this.lastSent = p; try { this.onText?.(p); } catch { /* never break the run */ } }
   }
 
   timings(warm: boolean): Timings {
