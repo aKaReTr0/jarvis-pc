@@ -1,5 +1,5 @@
 /**
- * The PC link (doc 15): long-poll jarvis-core for the next job (held ~24 s), run it, post the result.
+ * The PC link (doc 15): long-poll jarvis-core for the next job (held ~12 s, checked every 0.5 s), run it, post the result.
  * While a job runs, a heartbeat every 20 s ({claim:false}) keeps the PC "online" for the app.
  * Network trouble backs off 5 s → 60 s; a revoked key stops the loop and turns the link light red.
  */
@@ -31,6 +31,8 @@ export interface LinkDeps {
  * as soon as it's complete, so a slower cadence showed up as ~0.3–1 s of "voice" wait on Adam's ⏱ lines.
  */
 export const PROGRESS_MS = 250;
+/** Long-poll hold. ≤12 s makes jarvis-core check for a job every 0.5 s instead of every 1 s (session 13). */
+export const HOLD_MS = 12_000;
 export function progressSender(send: (text: string) => Promise<unknown>, everyMs = PROGRESS_MS) {
   let pending: string | null = null;
   let sent = "";
@@ -64,7 +66,7 @@ export async function linkLoop(d: LinkDeps) {
   while (!d.stopped()) {
     if (state.paused) { setLight("link", "warn", "paused from the tray"); await sleep(2000); continue; }
     try {
-      const r = await call(d.device, "POST", "/pc/api/jobs/next", { version: VERSION, lights, hold_ms: 24000 }, { timeoutMs: 45_000 });
+      const r = await call(d.device, "POST", "/pc/api/jobs/next", { version: VERSION, lights, hold_ms: HOLD_MS }, { timeoutMs: 45_000 });
       state.brainEnabled = !!r.brain_enabled;
       setLight("link", "ok", state.brainEnabled ? "connected" : "connected · brain switch is off in the app");
       if (wasDown) log("info", "link back up");
