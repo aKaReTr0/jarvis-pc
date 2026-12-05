@@ -1,0 +1,162 @@
+/** Unit checks that run anywhere (CI runs them on windows-latest). No network, no Claude. */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createPublicKey, verify } from "node:crypto";
+
+process.env.JARVIS_PC_HOME = mkdtempSync(join(tmpdir(), "jarvis-pc-test-"));
+process.env.JARVIS_PC_QUIET = "1";
+
+const { canonical, newKey, signHeaders, sha256Hex, saveDevice, loadDevice } = await import("../src/device.js");
+const { handleMcpBody, handleMcpMessage } = await import("../src/mcp.js");
+const { pickModel, systemPrompt } = await import("../src/persona.js");
+const { cleanEnv, brainOptions, runBrain } = await import("../src/brain.js");
+const { runJob } = await import("../src/jobs.js");
+const { startControl } = await import("../src/control.js");
+
+test("signature matches jarvis-core's scheme (DER, verifiable with the public JWK)", () => {
+  const { privateKey, publicJwk } = newKey();
+  const body = JSON.stringify({ hold_ms: 24000 });
+  const h = signHeaders({ id: "dev_test12345", key: privateKey }, "POST", "/pc/api/jobs/next", body, 1_796_400_000_000);
+  assert.equal(h["x-jarvis-time"], "1796400000");
+  assert.match(h["x-jarvis-nonce"], /^[A-Za-z0-9_-]{16,64}$/);
+  assert.match(h["x-jarvis-sig"], /^[A-Za-z0-9_-]{40,200}$/);
+  const msg = canonical("POST", "/pc/api/jobs/next", h["x-jarvis-time"], h["x-jarvis-nonce"], sha256Hex(body));
+  assert.ok(msg.startsWith("JARVIS1\nPOST\n/pc/api/jobs/next\n"));
+  const pub = createPublicKey({ key: publicJwk as any, format: "jwk" });
+  const sig = Buffer.from(h["x-jarvis-sig"].replace(/-/g, "+").replace(/_/g, "/"), "base64");
+  assert.ok(verify("sha256", Buffer.from(msg), { key: pub, dsaEncoding: "der" }, sig));
+});
+
+test("device key saves and loads (plain scheme off Windows)", async () => {
+  const { privateKey } = newKey();
+  await saveDevice("https://x.example", "dev_abcdefgh12", "Test PC", privateKey);
+  const d = await loadDevice();
+  assert.equal(d?.id, "dev_abcdefgh12");
+  const h = signHeaders(d!, "GET", "/pc/api/tools", "");
+  assert.ok(h["x-jarvis-sig"].length > 40);
+});
+
+const fakeTools = {
+  list: async () => [{ name: "current_time", description: "time", inputSchema: { type: "object", properties: {} } }],
+  call: async (name: string, args: unknown, jobId: string) =>
+    name === "boom" ? { ok: false, error: "nope" } : { ok: true, result: { name, args, jobId } },
+};
+
+test("MCP proxy: initialize, list, call, notifications, batch, bad JSON", async () => {
+  const init: any = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }, fakeTools, "job_abcdefgh1");
+  assert.equal(init.result.serverInfo.name, "jarvis");
+  const list: any = await handleMcpMessage({ jsonrpc: "2.0", id: 2, method: "tools/list" }, fakeTools, "job_abcdefgh1");
+  assert.equal(list.result.tools[0].name, "current_time");
+  const call: any = await handleMcpMessage({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "current_time", arguments: { a: 1 } } }, fakeTools, "job_abcdefgh1");
+  assert.equal(call.result.isError, false);
+  assert.deepEqual(JSON.parse(call.result.content[0].text), { name: "current_time", args: { a: 1 }, jobId: "job_abcdefgh1" });
+  const err: any = await handleMcpMessage({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "boom" } }, fakeTools, "job_abcdefgh1");
+  assert.equal(err.result.isError, true);
+  assert.equal(await handleMcpMessage({ jsonrpc: "2.0", method: "notifications/initialized" }, fakeTools, "job_abcdefgh1"), null);
+  const batch = await handleMcpBody(JSON.stringify([{ jsonrpc: "2.0", method: "notifications/initialized" }, { jsonrpc: "2.0", id: 9, method: "ping" }]), fakeTools, "job_abcdefgh1");
+  assert.equal(batch.status, 200);
+  assert.equal(JSON.parse(batch.body!).length, 1);
+  assert.equal((await handleMcpBody("{nope", fakeTools, "job_abcdefgh1")).status, 400);
+  const thrown: any = await handleMcpMessage({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "x" } }, { list: fakeTools.list, call: async () => { throw new Error("offline"); } }, "job_abcdefgh1");
+  assert.equal(thrown.result.isError, true);
+});
+
+test("model choice: Haiku-level by default, bigger for money / machining / think about it", () => {
+  const cfg = { model: "haiku", bigModel: "sonnet" };
+  assert.equal(pickModel("add milk to the shopping list", cfg).model, "haiku");
+  assert.equal(pickModel("what's on today?", cfg).model, "haiku");
+  assert.equal(pickModel("how much fun money have I got", cfg).model, "sonnet");
+  assert.equal(pickModel("spent $40 at Esso", cfg).model, "sonnet");
+  assert.equal(pickModel("what rpm for a 1/2 endmill in 4140 at 350 sfm", cfg).model, "sonnet");
+  assert.equal(pickModel("think about it and tell me", cfg).model, "sonnet");
+});
+
+test("system prompt: persona + where the message came from + time", () => {
+  const t = systemPrompt({ kind: "talk", device: "Adam s26+" }, new Date("2026-12-05T15:00:00Z"));
+  assert.match(t, /dark-humoured, unflappable British butler/);
+  assert.match(t, /Talk chat of the Jarvis app on his Adam s26\+/);
+  assert.match(t, /Saturday, December 5, 2026/);
+  assert.doesNotMatch(t, /verify_pin|passcode/i);
+  const r = systemPrompt({ kind: "reply", about: { title: "Order the oil filter", body: "Ranger" } });
+  assert.match(r, /one-shot/);
+  assert.match(r, /Order the oil filter/);
+});
+
+test("brain never gets an API key or built-in tools", async () => {
+  const env = cleanEnv({ PATH: "x", ANTHROPIC_API_KEY: "sk-bad", ANTHROPIC_AUTH_TOKEN: "t", HOME: "h" });
+  assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(env.ANTHROPIC_AUTH_TOKEN, undefined);
+  assert.equal(env.PATH, "x");
+  const o: any = brainOptions({ prompt: "hi", system: "s", model: "haiku", mcpUrl: "http://127.0.0.1:1/mcp/job_x", mcpToken: "tok", maxTurns: 5, cwd: "." }, new AbortController());
+  assert.deepEqual(o.tools, []);
+  assert.equal(o.strictMcpConfig, true);
+  assert.deepEqual(o.settingSources, []);
+  assert.equal(o.mcpServers.jarvis.headers.Authorization, "Bearer tok");
+  assert.equal(o.env.ANTHROPIC_API_KEY, undefined);
+  assert.equal((await o.canUseTool("Bash", {})).behavior, "deny");
+  assert.equal((await o.canUseTool("mcp__jarvis__hub_task_add", { title: "x" })).behavior, "allow");
+});
+
+function fakeQuery(msgs: any[]) {
+  return (() => (async function* () { for (const m of msgs) yield m; })()) as any;
+}
+
+test("runBrain: success, error, API-key refusal", async () => {
+  const req = { prompt: "hi", system: "s", model: "haiku", mcpUrl: "u", mcpToken: "t", maxTurns: 5, cwd: "." };
+  const ok = await runBrain(req, fakeQuery([
+    { type: "system", subtype: "init", session_id: "sess-1", model: "haiku", apiKeySource: "none", mcp_servers: [{ name: "jarvis", status: "connected" }] },
+    { type: "result", subtype: "success", is_error: false, result: " Done, sir. ", session_id: "sess-1", num_turns: 2 },
+  ]));
+  assert.deepEqual([ok.ok, ok.text, ok.sessionId], [true, "Done, sir.", "sess-1"]);
+  const bad = await runBrain(req, fakeQuery([{ type: "result", subtype: "error_during_execution", is_error: true, errors: ["Please run /login"], session_id: "s" }]));
+  assert.equal(bad.ok, false);
+  assert.equal(bad.authProblem, true);
+  const key = await runBrain(req, fakeQuery([{ type: "system", subtype: "init", session_id: "s", apiKeySource: "ANTHROPIC_API_KEY", mcp_servers: [] }, { type: "result", subtype: "success", result: "spent money" }]));
+  assert.equal(key.ok, false);
+  assert.match(key.error!, /plan login/);
+});
+
+test("runJob: talk follow-ups resume the same Claude session; replies don't", async () => {
+  const cfg = { server: "x", model: "haiku", bigModel: "sonnet", maxTurns: 8 };
+  const seen: any[] = [];
+  const deps = {
+    cfg, mcpToken: "t", mcpUrl: (id: string) => `http://127.0.0.1:47821/mcp/${id}`,
+    brain: async (r: any) => { seen.push(r); return { ok: true, text: "Right, sorted.", sessionId: "sess-A", model: r.model, turns: 1 }; },
+  };
+  const a = await runJob({ id: "job_aaaaaaaa1", kind: "talk", input: { text: "add milk", conversation: "talk-1" } }, deps);
+  assert.equal(a.result.ok, true);
+  assert.equal(seen[0].resume, undefined);
+  assert.equal(seen[0].mcpUrl, "http://127.0.0.1:47821/mcp/job_aaaaaaaa1");
+  await runJob({ id: "job_aaaaaaaa2", kind: "talk", input: { text: "and bread", conversation: "talk-1" } }, deps);
+  assert.equal(seen[1].resume, "sess-A");
+  await runJob({ id: "job_aaaaaaaa3", kind: "reply", input: { text: "move it", about: { title: "Gym" } } }, deps);
+  assert.equal(seen[2].resume, undefined);
+  assert.match(seen[2].system, /one-shot/);
+  const unknown = await runJob({ id: "job_aaaaaaaa4", kind: "mail_sort", input: {} }, deps);
+  assert.equal(unknown.result.ok, false);
+  const auth = await runJob({ id: "job_aaaaaaaa5", kind: "talk", input: { text: "hi" } }, { ...deps, brain: async (r: any) => ({ ok: false, error: "Please run /login", model: r.model, authProblem: true }) });
+  assert.match(auth.result.error!, /claude\.cmd/);
+});
+
+test("control server: tokens required, status and MCP work", async () => {
+  const actions: string[] = [];
+  const server = await startControl({ port: 0, trayToken: "tray-tok", mcpToken: "mcp-tok", tools: fakeTools, onAction: (a) => actions.push(a) });
+  const port = (server.address() as any).port;
+  const base = `http://127.0.0.1:${port}`;
+  assert.equal((await fetch(`${base}/status`)).status, 401);
+  const st = await fetch(`${base}/status`, { headers: { "x-tray-token": "tray-tok" } });
+  assert.equal(st.status, 200);
+  assert.ok(((await st.json()) as any).lights.brain);
+  await fetch(`${base}/control/pause`, { method: "POST", headers: { "x-tray-token": "tray-tok" } });
+  assert.deepEqual(actions, ["pause"]);
+  const noAuth = await fetch(`${base}/mcp/job_abcdefgh1`, { method: "POST", body: "{}" });
+  assert.equal(noAuth.status, 401);
+  const mcp = await fetch(`${base}/mcp/job_abcdefgh1`, { method: "POST", headers: { authorization: "Bearer mcp-tok", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  assert.equal(((await mcp.json()) as any).result.tools.length, 1);
+  const note = await fetch(`${base}/mcp/job_abcdefgh1`, { method: "POST", headers: { authorization: "Bearer mcp-tok" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
+  assert.equal(note.status, 202);
+  server.close();
+});
