@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.2.1";
 export const DEFAULT_SERVER = "https://jarvis-core.adam-etherington19.workers.dev";
 /** Fixed localhost port: the tray talks to it, the brain's tools go through it, and a second copy can't bind it. */
 export const CONTROL_PORT = 47821;

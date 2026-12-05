@@ -26,7 +26,12 @@ export interface LinkDeps {
  * in flight at a time. flush() sends the last text (before the result goes). An older jarvis-core without the
  * progress route answers 404: then it stops trying for this job.
  */
-export function progressSender(send: (text: string) => Promise<unknown>, everyMs = 600) {
+/**
+ * How often the brain's text so far goes to jarvis-core (session 13: was 600 ms). The phone speaks a sentence
+ * as soon as it's complete, so a slower cadence showed up as ~0.3–1 s of "voice" wait on Adam's ⏱ lines.
+ */
+export const PROGRESS_MS = 250;
+export function progressSender(send: (text: string) => Promise<unknown>, everyMs = PROGRESS_MS) {
   let pending: string | null = null;
   let sent = "";
   let last = 0;
