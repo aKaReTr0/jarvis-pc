@@ -51,6 +51,17 @@ export const usesApiKey = (src: unknown) => /ANTHROPIC_API_KEY|apiKeyHelper/i.te
 
 export interface SessionOpts { system: string; model: string; mcpUrl: string; mcpToken: string; maxTurns: number; cwd: string; resume?: string }
 
+/**
+ * Session 13 (speed): how hard the brain thinks. Haiku 5.5 defaults to medium effort with adaptive thinking, which
+ * costs time before the first word; for Talk, low effort and no thinking start answering sooner. Tool search off:
+ * with ~100 Jarvis tools Claude Code may defer them behind a search step, adding a turn before a tool runs.
+ * Overridable in config.json: "effort", "thinking": "adaptive", "toolSearch": true.
+ */
+export interface Tuning { effort?: "low" | "medium" | "high" | "xhigh" | "max"; thinking: "disabled" | "adaptive"; toolSearch: boolean }
+let tuning: Tuning = { effort: "low", thinking: "disabled", toolSearch: false };
+export function setTuning(t: Partial<Tuning>) { tuning = { ...tuning, ...t }; }
+export function getTuning(): Tuning { return tuning; }
+
 export function brainOptions(req: SessionOpts, abort: AbortController): Options {
   return {
     model: req.model,
@@ -66,7 +77,9 @@ export function brainOptions(req: SessionOpts, abort: AbortController): Options 
     maxTurns: req.maxTurns,
     cwd: req.cwd,
     resume: req.resume,
-    env: cleanEnv(),
+    env: { ...cleanEnv(), ...(tuning.toolSearch ? {} : { ENABLE_TOOL_SEARCH: "false" }) },
+    ...(tuning.effort ? { effort: tuning.effort } : {}),
+    thinking: { type: tuning.thinking },
     abortController: abort,
     // Text as it's written (stream events), so speech can start before the answer is finished.
     includePartialMessages: true,

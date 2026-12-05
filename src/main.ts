@@ -9,7 +9,7 @@ import { brainDir, CONTROL_PORT, loadConfig, logsDir, VERSION } from "./config.j
 import { startControl } from "./control.js";
 import { call, loadDevice } from "./device.js";
 import { cachedSource, type ToolDef } from "./mcp.js";
-import { runBrain } from "./brain.js";
+import { runBrain, setTuning } from "./brain.js";
 import { runJob } from "./jobs.js";
 import { systemPrompt } from "./persona.js";
 import { WarmPool } from "./warm.js";
@@ -24,6 +24,8 @@ let warmRef: WarmPool | null = null;
 
 async function main() {
   const cfg = loadConfig();
+  setTuning({ effort: cfg.effort, thinking: cfg.thinking ?? "disabled", toolSearch: cfg.toolSearch ?? false });
+  log("info", `brain tuning: effort ${cfg.effort ?? "default"}, thinking ${cfg.thinking}, tool search ${cfg.toolSearch ? "on" : "off"}`);
   const trayToken = randomBytes(24).toString("hex");
   const mcpToken = randomBytes(24).toString("hex");
   const noTray = process.argv.includes("--no-tray") || process.platform !== "win32";

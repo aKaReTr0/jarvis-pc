@@ -422,3 +422,18 @@ test("snapshot cache: refreshes when due, keeps the last good one, goes stale af
   assert.equal(c.current(), null, "too old to trust");
   assert.ok(HOLD_MS <= 12_000, "short hold = 0.5 s pickup on jarvis-core");
 });
+
+test("brain tuning: low effort, no thinking, no tool search by default; config can undo it", async () => {
+  const { brainOptions, setTuning } = await import("../src/brain.js");
+  const req = { system: "s", model: "haiku", mcpUrl: "u", mcpToken: "t", maxTurns: 4, cwd: "." };
+  const o: any = brainOptions(req, new AbortController());
+  assert.equal(o.effort, "low");
+  assert.deepEqual(o.thinking, { type: "disabled" });
+  assert.equal(o.env.ENABLE_TOOL_SEARCH, "false");
+  setTuning({ effort: undefined, thinking: "adaptive", toolSearch: true });
+  const o2: any = brainOptions(req, new AbortController());
+  assert.equal(o2.effort, undefined);
+  assert.deepEqual(o2.thinking, { type: "adaptive" });
+  assert.equal(o2.env.ENABLE_TOOL_SEARCH, undefined);
+  setTuning({ effort: "low", thinking: "disabled", toolSearch: false });
+});
