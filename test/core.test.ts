@@ -397,7 +397,7 @@ test("snapshot: each conversation gets it once per version; replies always; fail
   assert.equal(seen.at(-1).prompt.startsWith("["), true);
   assert.doesNotMatch(seen.at(-1).prompt, /Snapshot/, "no snapshot = plain message");
   assert.match(systemPrompt({ kind: "talk" }), /# Snapshot/);
-  assert.match(systemPrompt({ kind: "talk" }), /ALWAYS say a few words first, before the tool call/);
+  assert.match(systemPrompt({ kind: "talk" }), /no filler openers/);
   assert.equal(snapshotBlock(null, "x"), "");
   markGiven(null, { text: "x", at: 1 }); // no-op
 });
