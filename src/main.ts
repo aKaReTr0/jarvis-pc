@@ -13,6 +13,7 @@ import { runBrain } from "./brain.js";
 import { runJob } from "./jobs.js";
 import { systemPrompt } from "./persona.js";
 import { WarmPool } from "./warm.js";
+import { ContextCache } from "./context.js";
 import { linkLoop } from "./link.js";
 import { log } from "./log.js";
 import { setLight, state } from "./status.js";
@@ -77,15 +78,21 @@ async function main() {
   setLight("brain", "ok", "ready");
   // The spare only runs while the brain switch is on and the tray isn't paused (it's a Claude Code process).
   warm?.start(() => state.brainEnabled && !state.paused);
+  // The snapshot the brain answers common questions from (session 13), refreshed in the background.
+  const context = new ContextCache((maxAge) => call(device, "GET", `/pc/api/context?max_age=${maxAge}`, undefined, { timeoutMs: 30_000 }));
+  context.start(() => state.brainEnabled && !state.paused);
 
   await linkLoop({
     device,
     stopped: () => quitting,
     run: async (job, progress) => {
+      context.talked();
       const { result, brain } = await runJob(job, {
         cfg, mcpToken, mcpUrl: (id) => `http://127.0.0.1:${CONTROL_PORT}/mcp/${id}`,
-        brain: (req) => runBrain(req), warm, progress,
+        brain: (req) => runBrain(req), warm, progress, snapshot: () => context.current(),
       });
+      // Anything the brain changed is in the next snapshot (jarvis-core rebuilds it after a write).
+      void context.refresh();
       if (brain?.ok) setLight("brain", "ok", `last answer in ${result.meta.seconds}s (${brain.model}${brain.timings?.warm ? ", warm" : ""})`);
       else if (brain?.authProblem) setLight("brain", "error", "can't get into Claude: run claude.cmd and sign in");
       else setLight("brain", "warn", `last job failed: ${(result.error ?? "").slice(0, 60)}`);

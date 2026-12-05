@@ -11,6 +11,7 @@ import { pickModel, systemPrompt, talkMessage, type JobCtx } from "./persona.js"
 import type { BrainRequest, BrainResult } from "./brain.js";
 import type { WarmPool } from "./warm.js";
 import { gist, log } from "./log.js";
+import { markGiven, snapshotBlock, type Snapshot } from "./context.js";
 
 export interface Job { id: string; kind: "talk" | "reply" | string; input: any; attempt?: number }
 export interface JobAnswer { ok: boolean; text?: string; error?: string; persona?: string; meta: Record<string, unknown> }
@@ -36,6 +37,8 @@ export interface RunDeps {
   warm?: WarmPool | null;
   /** What the brain has said so far (posted to jarvis-core for the app's voice). */
   progress?: (text: string) => void;
+  /** The latest "what's going on" snapshot (context.ts), if there is one. */
+  snapshot?: () => Snapshot | null;
 }
 
 export async function runJob(job: Job, deps: RunDeps): Promise<{ result: JobAnswer; brain: BrainResult | null }> {
@@ -50,7 +53,11 @@ export async function runJob(job: Job, deps: RunDeps): Promise<{ result: JobAnsw
   const conv = job.kind === "talk" && job.input?.conversation ? String(job.input.conversation) : null;
   const sessions = readSessions();
   const resume = conv && sessions[conv] && Date.now() - sessions[conv].at < SESSION_IDLE_MS ? sessions[conv].session : undefined;
-  const prompt = job.kind === "talk" ? talkMessage(ctx, text) : text;
+  // Session 13 (speed): the snapshot goes in front when this conversation hasn't seen this one yet, so common
+  // questions are answered without tool calls.
+  const snap = deps.snapshot?.() ?? null;
+  const block = snapshotBlock(snap, conv);
+  const prompt = block + (job.kind === "talk" ? talkMessage(ctx, text) : text);
   const system = systemPrompt(ctx);
   log("info", `job ${job.id} ${job.kind}${ctx.mode ? "/voice" : ""} model=${model} (${why})${resume ? " resume" : ""}: ${gist(text)}`);
 
@@ -79,7 +86,8 @@ export async function runJob(job: Job, deps: RunDeps): Promise<{ result: JobAnsw
   }
   const seconds = Math.round((Date.now() - t0) / 1000);
   if (conv && r.sessionId) { sessions[conv] = { session: r.sessionId, at: Date.now() }; writeSessions(sessions); }
-  const meta: Record<string, unknown> = { model: r.model, seconds, turns: r.turns, ...(ctx.mode ? { mode: ctx.mode } : {}), ...(r.timings ?? {}) };
+  if (r.ok && block) markGiven(conv, snap);
+  const meta: Record<string, unknown> = { model: r.model, seconds, turns: r.turns, ...(ctx.mode ? { mode: ctx.mode } : {}), ...(r.timings ?? {}), ...(block ? { snapshot: true } : {}) };
   const t = r.timings;
   log(r.ok ? "info" : "error",
     `job ${job.id} ${r.ok ? "answered" : "failed"} in ${seconds}s (${t?.warm ? "warm" : "cold"}, start ${t?.init_ms ?? "-"} ms, first words ${t?.first_text_ms ?? "-"} ms, ${t?.tools ?? 0} tool calls, ${r.turns ?? "?"} turns${r.persona ? `, ${r.persona}` : ""})`,

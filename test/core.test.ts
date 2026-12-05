@@ -362,3 +362,63 @@ test("link: the answer is posted straight away, not after the heartbeat (the ~20
 test("progress goes out at least every 0.3 s (session 13: phone speaks sooner)", () => {
   assert.ok(PROGRESS_MS <= 300, `PROGRESS_MS is ${PROGRESS_MS}`);
 });
+
+// ===== session 13: snapshot for the brain, faster pickup =====
+const { ContextCache, snapshotBlock, markGiven, resetGiven } = await import("../src/context.js");
+const { HOLD_MS } = await import("../src/link.js");
+
+test("snapshot: each conversation gets it once per version; replies always; failures don't mark it", async () => {
+  resetGiven();
+  const cfg = { server: "x", model: "haiku", bigModel: "sonnet", maxTurns: 8, warm: false, spare: false };
+  let snap: any = { text: "Calendar today: 10:00 dentist.", at: 100 };
+  const seen: any[] = [];
+  let fail = false;
+  const deps = {
+    cfg, mcpToken: "t", mcpUrl: (id: string) => `http://127.0.0.1:47821/mcp/${id}`, snapshot: () => snap,
+    brain: async (r: any) => { seen.push(r); return fail ? { ok: false, error: "boom", model: r.model } : { ok: true, text: "Dentist at ten.", sessionId: "s1", model: r.model, turns: 1 }; },
+  };
+  fail = true;
+  await runJob({ id: "job_ssssssss0", kind: "talk", input: { text: "what's on", conversation: "talk-s" } }, deps);
+  fail = false;
+  const a = await runJob({ id: "job_ssssssss1", kind: "talk", input: { text: "what's on", conversation: "talk-s" } }, deps);
+  assert.match(seen.at(-1).prompt, /^\[Snapshot from the Jarvis server/, "still sent after a failed job");
+  assert.match(seen.at(-1).prompt, /10:00 dentist[\s\S]*\[End of snapshot\][\s\S]*what's on$/);
+  assert.equal(a.result.meta.snapshot, true);
+  await runJob({ id: "job_ssssssss2", kind: "talk", input: { text: "and tomorrow", conversation: "talk-s" } }, deps);
+  assert.doesNotMatch(seen.at(-1).prompt, /Snapshot/, "same snapshot isn't repeated in a conversation");
+  snap = { text: "Calendar today: nothing.", at: 200 };
+  await runJob({ id: "job_ssssssss3", kind: "talk", input: { text: "now?", conversation: "talk-s" } }, deps);
+  assert.match(seen.at(-1).prompt, /Calendar today: nothing/, "a new snapshot is sent");
+  await runJob({ id: "job_ssssssss4", kind: "reply", input: { text: "move it" } }, deps);
+  await runJob({ id: "job_ssssssss5", kind: "reply", input: { text: "and that" } }, deps);
+  assert.match(seen.at(-1).prompt, /Snapshot/, "replies always get it");
+  snap = null;
+  await runJob({ id: "job_ssssssss6", kind: "talk", input: { text: "hi", conversation: "talk-n" } }, deps);
+  assert.equal(seen.at(-1).prompt.startsWith("["), true);
+  assert.doesNotMatch(seen.at(-1).prompt, /Snapshot/, "no snapshot = plain message");
+  assert.match(systemPrompt({ kind: "talk" }), /# Snapshot/);
+  assert.match(systemPrompt({ kind: "talk" }), /ALWAYS say a few words first, before the tool call/);
+  assert.equal(snapshotBlock(null, "x"), "");
+  markGiven(null, { text: "x", at: 1 }); // no-op
+});
+
+test("snapshot cache: refreshes when due, keeps the last good one, goes stale after 15 min", async () => {
+  let now = 1_000_000;
+  let n = 0;
+  let broken = false;
+  const c = new ContextCache(async (age) => { n++; if (broken) throw new Error("404"); return { text: `snap ${n} age ${age}`, at: n }; }, {}, () => now);
+  assert.equal(c.due(), true);
+  await c.refresh();
+  assert.equal(c.current()?.text, "snap 1 age 60");
+  assert.equal(c.due(), false);
+  now += 61_000;
+  assert.equal(c.due(), false, "idle: every 5 min");
+  c.talked();
+  assert.equal(c.due(), true, "talking: every minute");
+  broken = true;
+  await c.refresh();
+  assert.equal(c.current()?.text, "snap 1 age 60", "a failed fetch keeps the last good one");
+  now += 16 * 60_000;
+  assert.equal(c.current(), null, "too old to trust");
+  assert.ok(HOLD_MS <= 12_000, "short hold = 0.5 s pickup on jarvis-core");
+});
