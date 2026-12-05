@@ -14,7 +14,7 @@ const { handleMcpBody, handleMcpMessage } = await import("../src/mcp.js");
 const { pickModel, systemPrompt, talkMessage } = await import("../src/persona.js");
 const { cleanEnv, brainOptions, runBrain, Collector, stripTags, tagOf } = await import("../src/brain.js");
 const { WarmPool } = await import("../src/warm.js");
-const { progressSender } = await import("../src/link.js");
+const { progressSender, PROGRESS_MS } = await import("../src/link.js");
 const { ApiError } = await import("../src/device.js");
 const { runJob } = await import("../src/jobs.js");
 const { startControl } = await import("../src/control.js");
@@ -357,4 +357,8 @@ test("link: the answer is posted straight away, not after the heartbeat (the ~20
   assert.ok(result!.at < 1000, `result took ${result!.at} ms`);
   assert.ok(calls.some((c) => c.path.endsWith("/progress")), "progress flushed before the result");
   assert.ok(calls.findIndex((c) => c.path.endsWith("/progress")) < calls.findIndex((c) => c.path.endsWith("/result")));
+});
+
+test("progress goes out at least every 0.3 s (session 13: phone speaks sooner)", () => {
+  assert.ok(PROGRESS_MS <= 300, `PROGRESS_MS is ${PROGRESS_MS}`);
 });
