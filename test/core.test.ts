@@ -343,3 +343,18 @@ test("control server: warm session keys map to their job", async () => {
   assert.deepEqual(seen, ["job_mapped0001", "ses_zzzzzzzzzzzz", "job_direct0001"]);
   server.close();
 });
+
+test("link: the answer is posted straight away, not after the heartbeat (the ~20 s bug)", async () => {
+  const { handle } = await import("../src/link.js");
+  const calls: { path: string; at: number }[] = [];
+  const t0 = Date.now();
+  const post = (async (_d: any, _m: string, path: string) => { calls.push({ path, at: Date.now() - t0 }); return {}; }) as any;
+  await handle({ device: {} as any, stopped: () => false, post, beatMs: 30_000,
+    run: async (_job, progress) => { progress("Right."); return { ok: true, text: "Right.", meta: {} }; } },
+    { id: "job_ffffffff1", kind: "talk", input: { text: "hi" } });
+  const result = calls.find((c) => c.path.endsWith("/result"));
+  assert.ok(result, "result posted");
+  assert.ok(result!.at < 1000, `result took ${result!.at} ms`);
+  assert.ok(calls.some((c) => c.path.endsWith("/progress")), "progress flushed before the result");
+  assert.ok(calls.findIndex((c) => c.path.endsWith("/progress")) < calls.findIndex((c) => c.path.endsWith("/result")));
+});

@@ -17,6 +17,8 @@ export interface LinkDeps {
   stopped: () => boolean;
   /** Post function (tests swap it). */
   post?: typeof call;
+  /** Heartbeat interval while busy (tests shorten it). */
+  beatMs?: number;
 }
 
 /**
@@ -80,26 +82,23 @@ export async function linkLoop(d: LinkDeps) {
   }
 }
 
-async function handle(d: LinkDeps, job: Job) {
+export async function handle(d: LinkDeps, job: Job) {
   setLight("brain", "busy", `answering a ${job.kind} message`);
-  let done = false;
-  const beat = (async () => {
-    while (!done) {
-      await sleep(20_000);
-      if (done) break;
-      await call(d.device, "POST", "/pc/api/jobs/next", { version: VERSION, lights, claim: false }, { timeoutMs: 15_000 }).catch(() => {});
-    }
-  })();
-  const t0 = Date.now();
   const post = d.post ?? call;
+  // Heartbeat while busy (so jarvis-core still sees the PC online). A plain interval: it must never hold up
+  // the answer. (Session 12 found the old loop's 20 s sleep was awaited before posting every result, which
+  // was the ~20 s Adam saw on every answer.)
+  const beat = setInterval(() => {
+    post(d.device, "POST", "/pc/api/jobs/next", { version: VERSION, lights, claim: false }, { timeoutMs: 15_000 }).catch(() => {});
+  }, d.beatMs ?? 20_000);
+  const t0 = Date.now();
   const prog = progressSender((text) => post(d.device, "POST", `/pc/api/jobs/${job.id}/progress`, { text }, { timeoutMs: 10_000 }));
   let res: JobAnswer;
   try { res = await d.run(job, (t) => prog.push(t)); }
   catch (e: any) { res = { ok: false, error: `The PC app crashed on that one: ${e?.message ?? e}`, meta: {} }; log("error", "job crashed", e); }
-  // The last words go up before the result, so the app's partial has the whole thing.
+  clearInterval(beat);
+  // The last words go up before the result, so the app's partial has the whole thing (one quick request).
   if (res.ok) await prog.flush().catch(() => {});
-  done = true;
-  await beat.catch(() => {});
   state.jobsDone++;
   state.lastJob = { at: new Date().toISOString(), kind: job.kind, ok: res.ok, seconds: Math.round((Date.now() - t0) / 1000), model: res.meta?.model as string | undefined };
   // Post the answer; retry a few times so a blip doesn't lose it.
