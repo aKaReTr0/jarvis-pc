@@ -11,8 +11,11 @@ process.env.JARVIS_PC_QUIET = "1";
 
 const { canonical, newKey, signHeaders, sha256Hex, saveDevice, loadDevice } = await import("../src/device.js");
 const { handleMcpBody, handleMcpMessage } = await import("../src/mcp.js");
-const { pickModel, systemPrompt } = await import("../src/persona.js");
-const { cleanEnv, brainOptions, runBrain } = await import("../src/brain.js");
+const { pickModel, systemPrompt, talkMessage } = await import("../src/persona.js");
+const { cleanEnv, brainOptions, runBrain, Collector, stripTags, tagOf } = await import("../src/brain.js");
+const { WarmPool } = await import("../src/warm.js");
+const { progressSender } = await import("../src/link.js");
+const { ApiError } = await import("../src/device.js");
 const { runJob } = await import("../src/jobs.js");
 const { startControl } = await import("../src/control.js");
 
@@ -77,9 +80,15 @@ test("model choice: Haiku-level by default, bigger for money / machining / think
 test("system prompt: persona + where the message came from + time", () => {
   const t = systemPrompt({ kind: "talk", device: "Adam s26+" }, new Date("2026-12-05T15:00:00Z"));
   assert.match(t, /dark-humoured, unflappable British butler/);
-  assert.match(t, /Talk chat of the Jarvis app on his Adam s26\+/);
-  assert.match(t, /Saturday, December 5, 2026/);
+  assert.match(t, /Talk chat of the Jarvis app/);
+  assert.match(t, /\[Dipstick\] or \[Foreman\]/);
+  assert.match(t, /read out loud/);
+  // Talk prompt is the same for every message (one warm session serves the whole chat): no time, no device.
+  assert.equal(t, systemPrompt({ kind: "talk", device: "Tab" }, new Date("2027-01-01T00:00:00Z")));
   assert.doesNotMatch(t, /verify_pin|passcode/i);
+  const msg = talkMessage({ kind: "talk", device: "Adam s26+", mode: "voice" }, "what's on", new Date("2026-12-05T15:00:00Z"));
+  assert.match(msg, /^\[Saturday, December 5, 2026.* · Adam s26\+ · voice\]\nwhat's on$/);
+  assert.match(talkMessage({ kind: "talk" }, "hi"), / · typed\]\nhi$/);
   const r = systemPrompt({ kind: "reply", about: { title: "Order the oil filter", body: "Ranger" } });
   assert.match(r, /one-shot/);
   assert.match(r, /Order the oil filter/);
@@ -90,7 +99,7 @@ test("brain never gets an API key or built-in tools", async () => {
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
   assert.equal(env.ANTHROPIC_AUTH_TOKEN, undefined);
   assert.equal(env.PATH, "x");
-  const o: any = brainOptions({ prompt: "hi", system: "s", model: "haiku", mcpUrl: "http://127.0.0.1:1/mcp/job_x", mcpToken: "tok", maxTurns: 5, cwd: "." }, new AbortController());
+  const o: any = brainOptions({ system: "s", model: "haiku", mcpUrl: "http://127.0.0.1:1/mcp/job_x", mcpToken: "tok", maxTurns: 5, cwd: "." }, new AbortController());
   assert.deepEqual(o.tools, []);
   assert.equal(o.strictMcpConfig, true);
   assert.deepEqual(o.settingSources, []);
@@ -120,7 +129,7 @@ test("runBrain: success, error, API-key refusal", async () => {
 });
 
 test("runJob: talk follow-ups resume the same Claude session; replies don't", async () => {
-  const cfg = { server: "x", model: "haiku", bigModel: "sonnet", maxTurns: 8 };
+  const cfg = { server: "x", model: "haiku", bigModel: "sonnet", maxTurns: 8, warm: false, spare: false };
   const seen: any[] = [];
   const deps = {
     cfg, mcpToken: "t", mcpUrl: (id: string) => `http://127.0.0.1:47821/mcp/${id}`,
@@ -158,5 +167,178 @@ test("control server: tokens required, status and MCP work", async () => {
   assert.equal(((await mcp.json()) as any).result.tools.length, 1);
   const note = await fetch(`${base}/mcp/job_abcdefgh1`, { method: "POST", headers: { authorization: "Bearer mcp-tok" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
   assert.equal(note.status, 202);
+  server.close();
+});
+
+// ---------- session 12: streaming, persona tags, warm sessions, progress ----------
+
+const delta = (t: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: t } } });
+const start = () => ({ type: "stream_event", event: { type: "content_block_start" } });
+
+test("Collector: text so far across turns, tags stripped, timings", () => {
+  const seen: string[] = [];
+  const c = new Collector((t) => seen.push(t));
+  c.feed({ type: "system", subtype: "init", session_id: "s" });
+  c.feed(start()); c.feed(delta("[Dip"));
+  assert.equal(seen.length, 0, "a half-written tag is never sent");
+  c.feed(delta("stick] Right, "));
+  assert.deepEqual(seen, ["Right,"]);
+  c.feed(delta("checking."));
+  c.feed({ type: "assistant", message: { content: [{ type: "text", text: "[Dipstick] Right, checking." }, { type: "tool_use", name: "mcp__jarvis__garage_whats_due" }] } });
+  c.feed(start()); c.feed(delta("Oil's due "));
+  c.feed(delta("in 400 miles."));
+  c.feed({ type: "assistant", message: { content: [{ type: "text", text: "Oil's due in 400 miles." }] } });
+  assert.equal(c.text, "Right, checking. Oil's due in 400 miles.");
+  assert.equal(seen[seen.length - 1], "Right, checking. Oil's due in 400 miles.");
+  assert.ok(seen.includes("Right, checking."));
+  assert.equal(c.tools, 1);
+  assert.equal(typeof c.initMs, "number");
+  assert.equal(typeof c.firstTextMs, "number");
+  assert.equal(stripTags("[Foreman] 1,146 rpm."), "1,146 rpm.");
+  assert.equal(tagOf("[Dipstick] a [Foreman] b"), "foreman");
+  assert.equal(tagOf("plain"), undefined);
+});
+
+test("runBrain: persona from the tag, spoken text and timings", async () => {
+  const progress: string[] = [];
+  const req = { prompt: "hi", system: "s", model: "haiku", mcpUrl: "u", mcpToken: "t", maxTurns: 5, cwd: ".", onText: (t: string) => progress.push(t) };
+  const r = await runBrain(req, fakeQuery([
+    { type: "system", subtype: "init", session_id: "s1", apiKeySource: "none", mcp_servers: [] },
+    { type: "assistant", message: { content: [{ type: "text", text: "Checking." }, { type: "tool_use" }] } },
+    { type: "assistant", message: { content: [{ type: "text", text: "[Foreman] 1,146 rpm, sir." }] } },
+    { type: "result", subtype: "success", is_error: false, result: "[Foreman] 1,146 rpm, sir.", session_id: "s1", num_turns: 2 },
+  ]));
+  assert.equal(r.ok, true);
+  assert.equal(r.text, "1,146 rpm, sir.");
+  assert.equal(r.persona, "foreman");
+  assert.equal(r.spoken, "Checking. 1,146 rpm, sir.");
+  assert.equal(r.timings?.warm, false);
+  assert.equal(r.timings?.tools, 1);
+  assert.equal(progress[progress.length - 1], "Checking. 1,146 rpm, sir.");
+});
+
+/** A fake streaming-input Claude: answers each pushed user message with its script entry. */
+function fakeStreaming(script: ((text: string, n: number) => any[])[], log: any) {
+  return ((a: any) => {
+    log.calls = (log.calls ?? 0) + 1;
+    log.options = a.options;
+    const gen = (async function* () {
+      let n = 0;
+      yield { type: "system", subtype: "init", session_id: `sess-${log.calls}`, apiKeySource: "none", mcp_servers: [{ name: "jarvis", status: "connected" }] };
+      for await (const m of a.prompt) {
+        (log.prompts ??= []).push(m.message.content);
+        const f = script[Math.min(n, script.length - 1)];
+        for (const out of f(m.message.content, n)) yield out;
+        n++;
+      }
+    })() as any;
+    gen.setModel = async (m: string) => { (log.models ??= []).push(m); };
+    gen.interrupt = async () => {};
+    return gen;
+  }) as any;
+}
+
+test("warm pool: spare adopted, follow-ups reuse the process, model switch, job mapping", async () => {
+  const log: any = {};
+  const keysSeen: string[] = [];
+  let pool: any;
+  const q = fakeStreaming([(text) => {
+    keysSeen.push(String(pool.jobFor(String(log.options.mcpServers.jarvis.url).split("/").pop())));
+    return [{ type: "assistant", message: { content: [{ type: "text", text: `ok ${text}` }] } }, { type: "result", subtype: "success", is_error: false, result: `ok ${text}`, session_id: "sess-1", num_turns: 1 }];
+  }], log);
+  pool = new WarmPool({ system: "s", defaultModel: "haiku", mcpUrl: (k: string) => `http://127.0.0.1:1/mcp/${k}`, mcpToken: "t", maxTurns: 5, cwd: ".", spare: true }, q);
+  pool.fillSpare();
+  assert.equal(log.calls, 1);
+  assert.match(log.options.mcpServers.jarvis.url, /\/mcp\/ses_[A-Za-z0-9_-]{12}$/);
+  const a = await pool.ask({ conv: "talk-1", jobId: "job_aaaaaaaa1", prompt: "one", model: "haiku" });
+  assert.equal(a?.ok, true);
+  assert.equal(a?.text, "ok one");
+  assert.equal(a?.timings?.warm, true);
+  assert.equal(log.calls, 1, "the spare was used, no new process");
+  const b = await pool.ask({ conv: "talk-1", jobId: "job_aaaaaaaa2", prompt: "two", model: "sonnet", resume: "sess-1" });
+  assert.equal(b?.text, "ok two");
+  assert.equal(log.calls, 1, "follow-up in the same process");
+  assert.deepEqual(log.models, ["sonnet"]);
+  assert.deepEqual(keysSeen, ["job_aaaaaaaa1", "job_aaaaaaaa2"], "tools map to the job being answered");
+  assert.equal(pool.jobFor("ses_whatever"), undefined);
+  pool.closeAll();
+});
+
+test("warm pool: a failed run closes the session; runJob goes cold only if nothing happened", async () => {
+  const log: any = {};
+  const q = fakeStreaming([() => [{ type: "result", subtype: "error_during_execution", is_error: true, errors: ["boom"], session_id: "sess-1" }]], log);
+  const pool = new WarmPool({ system: "s", defaultModel: "haiku", mcpUrl: (k: string) => `x/${k}`, mcpToken: "t", maxTurns: 5, cwd: ".", spare: false }, q);
+  const cfg = { server: "x", model: "haiku", bigModel: "sonnet", maxTurns: 8, warm: true, spare: false };
+  let cold = 0;
+  const deps: any = { cfg, mcpToken: "t", mcpUrl: (id: string) => `u/${id}`, warm: pool, brain: async (r: any) => { cold++; return { ok: true, text: "cold answer", sessionId: "sess-C", model: r.model, turns: 1, timings: { warm: false } }; } };
+  const r = await runJob({ id: "job_bbbbbbbb1", kind: "talk", input: { text: "hi", conversation: "talk-w" } }, deps);
+  assert.equal(r.result.ok, true);
+  assert.equal(r.result.text, "cold answer");
+  assert.equal(cold, 1);
+
+  // A warm run that already used a tool and then failed must NOT be re-run cold (no double task).
+  const log2: any = {};
+  const q2 = fakeStreaming([() => [
+    { type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__jarvis__hub_task_add" }] } },
+    { type: "result", subtype: "error_max_turns", is_error: true, errors: ["max turns"], session_id: "sess-1" },
+  ]], log2);
+  const pool2 = new WarmPool({ system: "s", defaultModel: "haiku", mcpUrl: (k: string) => `x/${k}`, mcpToken: "t", maxTurns: 5, cwd: ".", spare: false }, q2);
+  cold = 0;
+  const r2 = await runJob({ id: "job_bbbbbbbb2", kind: "talk", input: { text: "add milk", conversation: "talk-x", mode: "voice" } }, { ...deps, warm: pool2 });
+  assert.equal(r2.result.ok, false);
+  assert.equal(cold, 0);
+  assert.equal(r2.result.meta.mode, "voice");
+  assert.match(log2.prompts[0], / · voice\]\nadd milk$/);
+
+  // Replies never use the warm pool.
+  cold = 0;
+  await runJob({ id: "job_bbbbbbbb3", kind: "reply", input: { text: "move it" } }, { ...deps, warm: pool2 });
+  assert.equal(cold, 1);
+  pool.closeAll(); pool2.closeAll();
+});
+
+test("runJob: persona and timings go into the answer", async () => {
+  const cfg = { server: "x", model: "haiku", bigModel: "sonnet", maxTurns: 8, warm: false, spare: false };
+  const r = await runJob({ id: "job_cccccccc1", kind: "talk", input: { text: "when's the oil due", conversation: "talk-p" } }, {
+    cfg, mcpToken: "t", mcpUrl: (id: string) => `u/${id}`,
+    brain: async (q: any) => ({ ok: true, text: "400 miles.", persona: "dipstick", sessionId: "s", model: q.model, turns: 2, timings: { init_ms: 800, first_text_ms: 1500, tools: 1, warm: false } }),
+  });
+  assert.equal(r.result.persona, "dipstick");
+  assert.equal(r.result.meta.init_ms, 800);
+  assert.equal(r.result.meta.first_text_ms, 1500);
+  assert.equal(r.result.meta.warm, false);
+});
+
+test("progress sender: throttled, newest wins, flush, stops after a 404", async () => {
+  const sent: string[] = [];
+  const p = progressSender(async (t) => { sent.push(t); }, 50);
+  p.push("a"); p.push("ab"); p.push("abc");
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(sent, ["abc"]);
+  p.push("abcd");
+  await p.flush();
+  assert.deepEqual(sent, ["abc", "abcd"]);
+  await p.flush();
+  assert.deepEqual(sent, ["abc", "abcd"], "nothing new, nothing sent");
+
+  const tries: string[] = [];
+  const old = progressSender(async (t) => { tries.push(t); throw new ApiError("not found", 404); }, 10);
+  old.push("x");
+  await old.flush();
+  old.push("y");
+  await old.flush();
+  assert.deepEqual(tries, ["x"], "an old jarvis-core without the route isn't hammered");
+});
+
+test("control server: warm session keys map to their job", async () => {
+  const seen: string[] = [];
+  const tools = { list: fakeTools.list, call: async (_n: string, _a: unknown, jobId: string) => { seen.push(jobId); return { ok: true, result: {} }; } };
+  const server = await startControl({ port: 0, trayToken: "a", mcpToken: "m", tools, onAction: () => {}, jobFor: (k) => (k === "ses_abcdefghijkl" ? "job_mapped0001" : undefined) });
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  const callTool = (key: string) => fetch(`${base}/mcp/${key}`, { method: "POST", headers: { authorization: "Bearer m" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "current_time" } }) });
+  await callTool("ses_abcdefghijkl");
+  await callTool("ses_zzzzzzzzzzzz");
+  await callTool("job_direct0001");
+  assert.deepEqual(seen, ["job_mapped0001", "ses_zzzzzzzzzzzz", "job_direct0001"]);
   server.close();
 });
