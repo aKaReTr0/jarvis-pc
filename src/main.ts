@@ -5,18 +5,21 @@
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { CONTROL_PORT, loadConfig, logsDir, VERSION } from "./config.js";
+import { brainDir, CONTROL_PORT, loadConfig, logsDir, VERSION } from "./config.js";
 import { startControl } from "./control.js";
 import { call, loadDevice } from "./device.js";
 import { cachedSource, type ToolDef } from "./mcp.js";
 import { runBrain } from "./brain.js";
 import { runJob } from "./jobs.js";
+import { systemPrompt } from "./persona.js";
+import { WarmPool } from "./warm.js";
 import { linkLoop } from "./link.js";
 import { log } from "./log.js";
 import { setLight, state } from "./status.js";
 import { startTray } from "./tray.js";
 
 let quitting = false;
+let warmRef: WarmPool | null = null;
 
 async function main() {
   const cfg = loadConfig();
@@ -38,12 +41,19 @@ async function main() {
     },
   );
 
+  // Warm Talk sessions (session 12): one Claude process per conversation + a spare, instead of one per message.
+  const warm = cfg.warm ? new WarmPool({
+    system: systemPrompt({ kind: "talk" }), defaultModel: cfg.model, mcpToken, maxTurns: cfg.maxTurns, cwd: brainDir(),
+    mcpUrl: (key) => `http://127.0.0.1:${CONTROL_PORT}/mcp/${key}`, spare: cfg.spare,
+  }) : null;
+  warmRef = warm;
+
   // Binding the fixed port doubles as the single-instance lock.
   try {
     await startControl({
-      port: CONTROL_PORT, trayToken, mcpToken, tools,
+      port: CONTROL_PORT, trayToken, mcpToken, tools, jobFor: (k) => warm?.jobFor(k),
       onAction: (a) => {
-        if (a === "pause") { state.paused = true; setLight("brain", "warn", "paused from the tray"); log("info", "paused from the tray"); }
+        if (a === "pause") { warm?.dropSpare(); state.paused = true; setLight("brain", "warn", "paused from the tray"); log("info", "paused from the tray"); }
         if (a === "resume") { state.paused = false; setLight("brain", "ok", "ready"); log("info", "resumed from the tray"); }
         if (a === "logs" && process.platform === "win32") spawn("explorer.exe", [logsDir()], { detached: true, stdio: "ignore" }).unref();
         if (a === "quit") shutdown("quit from the tray");
@@ -55,7 +65,7 @@ async function main() {
   }
   log("info", `jarvis-pc ${VERSION} started (node ${process.version})`);
   const tray = noTray ? null : startTray(CONTROL_PORT, trayToken, () => quitting);
-  process.on("exit", () => tray?.stop());
+  process.on("exit", () => { tray?.stop(); warm?.closeAll(); });
 
   if (!device) {
     setLight("link", "error", "not paired yet: run npm.cmd run pair");
@@ -65,16 +75,18 @@ async function main() {
   }
   state.device = { id: device.id, name: device.name, server: device.server };
   setLight("brain", "ok", "ready");
+  // The spare only runs while the brain switch is on and the tray isn't paused (it's a Claude Code process).
+  warm?.start(() => state.brainEnabled && !state.paused);
 
   await linkLoop({
     device,
     stopped: () => quitting,
-    run: async (job) => {
+    run: async (job, progress) => {
       const { result, brain } = await runJob(job, {
         cfg, mcpToken, mcpUrl: (id) => `http://127.0.0.1:${CONTROL_PORT}/mcp/${id}`,
-        brain: (req) => runBrain(req),
+        brain: (req) => runBrain(req), warm, progress,
       });
-      if (brain?.ok) setLight("brain", "ok", `last answer in ${result.meta.seconds}s (${brain.model})`);
+      if (brain?.ok) setLight("brain", "ok", `last answer in ${result.meta.seconds}s (${brain.model}${brain.timings?.warm ? ", warm" : ""})`);
       else if (brain?.authProblem) setLight("brain", "error", "can't get into Claude: run claude.cmd and sign in");
       else setLight("brain", "warn", `last job failed: ${(result.error ?? "").slice(0, 60)}`);
       if (state.paused) setLight("brain", "warn", "paused from the tray");
@@ -87,6 +99,7 @@ function shutdown(why: string) {
   if (quitting) return;
   quitting = true;
   log("info", `shutting down (${why})`);
+  warmRef?.closeAll();
   setTimeout(() => process.exit(0), 300);
 }
 process.on("SIGINT", () => shutdown("Ctrl+C"));

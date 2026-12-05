@@ -3,6 +3,7 @@
  *   GET  /status            the tray polls this for the lights           (x-tray-token)
  *   POST /control/<action>  pause | resume | quit | logs                 (x-tray-token)
  *   POST /mcp/<job id>      the brain's Jarvis tools (mcp.ts)            (Authorization: Bearer <mcp token>)
+ *   POST /mcp/<session key> same, for a warm session (warm.ts): mapped to the job it's answering now
  * Both tokens are random per run. Binding the fixed port is also the single-instance lock.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -16,6 +17,8 @@ export interface ControlDeps {
   mcpToken: string;
   tools: ToolSource;
   onAction: (action: "pause" | "resume" | "quit" | "logs") => void;
+  /** Warm brain sessions use /mcp/<session key>: which job that key is answering right now. */
+  jobFor?: (key: string) => string | undefined;
 }
 
 const same = (a: string, b: string) => {
@@ -42,12 +45,15 @@ export function startControl(d: ControlDeps): Promise<Server> {
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       const p = url.pathname;
-      const mt = p.match(/^\/mcp\/(job_[A-Za-z0-9_-]{8,40})$/);
+      const mt = p.match(/^\/mcp\/((?:job|ses)_[A-Za-z0-9_-]{8,40})$/);
       if (mt) {
         const auth = String(req.headers.authorization ?? "");
         if (!same(auth, `Bearer ${d.mcpToken}`)) return send(res, 401, JSON.stringify({ error: "unauthorized" }));
         if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end(); }
-        const r = await handleMcpBody(await body(req), d.tools, mt[1]);
+        // A warm session's key stands for whichever job it's answering; between jobs the key itself goes up,
+        // and jarvis-core refuses confirm_action without a real running job.
+        const job = mt[1].startsWith("ses_") ? (d.jobFor?.(mt[1]) ?? mt[1]) : mt[1];
+        const r = await handleMcpBody(await body(req), d.tools, job);
         return send(res, r.status, r.body);
       }
       const tok = String(req.headers["x-tray-token"] ?? "");
